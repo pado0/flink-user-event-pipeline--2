@@ -77,9 +77,36 @@ com.pado
 - `setBootstrapServers`, `setTopics`(또는 `setTopicPattern`), `setGroupId`
 - `setStartingOffsets(OffsetsInitializer.committedOffsets(OffsetResetStrategy.EARLIEST))`
 - `setValueOnlyDeserializer(new SimpleStringSchema())`
-- 보안/튜닝은 `setProperties`(SASL/SSL, `isolation.level` 등) — 설정에서 주입
+- 보안 설정은 `KafkaSecurityConfig.toProperties()`로 만들어 `setProperties`에 주입(아래 3.3.1).
 - `env.fromSource(..., WatermarkStrategy.noWatermarks(), "kafka-source")`로 등록.
 - KafkaSource는 오프셋을 체크포인트 상태로 관리 → **exactly-once 소스**.
+
+값 객체와 팩토리를 분리해 관리한다.
+- `KafkaSourceConfig`(record) — bootstrap/topics/groupId/offsets + `KafkaSecurityConfig`. Flink 타입에
+  의존하지 않는 순수 값 객체(단위테스트 용이). `fromParameters(ParameterTool)`로 생성.
+- `KafkaSecurityConfig`(record) — 인증/암호화 설정.
+- `KafkaSourceFactory.create(KafkaSourceConfig)` — `KafkaSource<String>` 빌드. offset 문자열을
+  `OffsetsInitializer`로 변환.
+- `KafkaConsumeApp` — 소스 → `print("consumed")` → execute. 소비 이벤트 육안 확인용 데모 진입점.
+
+#### 3.3.1 클러스터 인증 (truststore / JAAS / SASL_SSL)
+
+`KafkaSecurityConfig`가 평문 / SSL(mTLS) / SASL_SSL을 하나의 값 객체로 표현하고, 채워진 값만
+Kafka 클라이언트 프로퍼티 키로 변환한다(`security.protocol`, `sasl.mechanism`, `sasl.jaas.config`,
+`ssl.truststore.*`, `ssl.keystore.*`). 권장 운영 모드는 **SASL_SSL**(전송 암호화 = TLS truststore +
+인증 = SASL/SCRAM 또는 PLAIN).
+
+| ParameterTool 키 | 설명 |
+| --- | --- |
+| `kafka.security.protocol` | `PLAINTEXT`(기본) / `SSL` / `SASL_SSL` / `SASL_PLAINTEXT` |
+| `kafka.sasl.mechanism` | `SCRAM-SHA-512` / `PLAIN` / `GSSAPI` 등 |
+| `kafka.sasl.username`, `kafka.sasl.password` | 주면 PLAIN/SCRAM `sasl.jaas.config`를 자동 생성 |
+| `kafka.sasl.jaas.config` | JAAS 직접 지정(우선). Kerberos/GSSAPI는 이 키로 전체 지정 |
+| `kafka.ssl.truststore.location`, `kafka.ssl.truststore.password` | 브로커 인증서 검증용 truststore |
+| `kafka.ssl.keystore.location`, `kafka.ssl.keystore.password`, `kafka.ssl.key.password` | mTLS 클라이언트 키 |
+
+> **시크릿 취급**: 비밀번호를 CLI 인자로 평문 노출하지 말고 K8s Secret/파일/환경변수로 주입하고,
+> truststore/keystore 파일은 TaskManager에 마운트한 뒤 경로만 참조한다.
 
 ### 3.4 `process/*`
 - `EventPredicate`: 대표 조건 = `eventType.equals("PURCHASE") && amount > threshold`.
